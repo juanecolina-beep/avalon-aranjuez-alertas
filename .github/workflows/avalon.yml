@@ -1,0 +1,33 @@
+name: Avalon Aranjuez
+on:
+  schedule:
+    - cron: '1-56/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      prueba:
+        description: Enviar una única mención de prueba
+        type: boolean
+        default: false
+  push:
+    paths:
+      - '.github/workflows/avalon.yml'
+      - 'monitor.cjs'
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: avalon
+  cancel-in-progress: false
+jobs:
+  comprobar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Comprobar Avalon y publicar los avisos
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRUEBA: ${{ github.event_name == 'push' || inputs.prueba == true }}
+        run: node monitor.cjs
