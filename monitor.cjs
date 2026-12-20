@@ -22,9 +22,9 @@ function links(html) {
 function section(html) {
   const first = html.search(/href\s*=\s*["'][^"']*\/inscribete-en-nuestros-municipios\/aranjuez\/?["']/i);
   if (first < 0) return '';
-  const tail = html.slice(first);
+  const tail = html.slice(html.lastIndexOf('<',first));
   const end = tail.search(/href\s*=\s*["'][^"']*\/inscribete-en-nuestros-municipios\/(?!aranjuez\/)[\w-]+\/?["']/i);
-  return end < 0 ? '' : tail.slice(0,end);
+  return end < 0 ? '' : tail.slice(0,tail.lastIndexOf('<',end));
 }
 
 function classify(html) {
@@ -81,11 +81,11 @@ async function page(url) {
 
 async function monitor() {
   const [detail, directory] = await Promise.all([page(FICHA),page(INDEX)]);
-  const card = section(directory);
+  const card = section(directory.replace(/<!--[\s\S]*?-->/g,''));
   const detailOK = /aranjuez/.test(plain(detail)) && /pv3\s*[-–· ]*\s*lote\s*1\b/.test(plain(detail));
   const cardOK = /aranjuez/.test(plain(card));
   console.log('Ficha',detailOK,'Listado',cardOK);
-  const destinations = [...new Set([...links(detail),...links(card)])].slice(0,5);
+  const destinations = [...new Set([...links(detail.replace(/<!--[\s\S]*?-->/g,'')),...links(card)])].slice(0,5);
   let suspicious;
   for (const url of destinations) {
     const status = classify(await page(url));
@@ -93,7 +93,9 @@ async function monitor() {
     if (status === 'FORMULARIO') return ['abierta',url];
     if (status === 'REVISAR') suspicious = url;
   }
-  if (suspicious || /\binscribete\b|formalizar inscripcion|solicita tu vivienda|inscripciones abiertas/.test(plain(card)))
+  const activeLink = /<a\b[^>]*href=["'](?:https:\/\/(?:www\.)?vivetuavalon\.com)?\/[^"']+["'][^>]*>\s*(?:<[^>]+>\s*)*(?:inscr[ií]bete|formalizar inscripci[oó]n|solicita tu vivienda)\s*</i;
+  console.log('Enlaces candidatos', destinations.length, 'Acción en la tarjeta',activeLink.test(card));
+  if (suspicious || activeLink.test(card))
     return ['revisar',suspicious || FICHA];
   if (!detailOK || !cardOK) return ['parcial',FICHA];
   return ['espera',FICHA];
@@ -111,10 +113,14 @@ async function notify(status, url) {
   const recent = previous.filter(issue=>issue.user.login===author && !issue.pull_request);
   const marker = '<!-- avalon-'+status+' -->';
   const last = recent.find(issue=>issue.body?.includes(marker));
-  if (status==='espera') {
-    for (const entry of recent.filter(i=>i.state==='open' && i.body?.includes('<!-- avalon-parcial -->')))
-      await github(entry.url,'PATCH',{state:'closed'});
-    return;
+  if (status==='espera' || status==='abierta') {
+    for (const entry of recent.filter(i=>i.state==='open' && /<!-- avalon-(parcial|revisar) -->/.test(i.body))) {
+      const change = {state:'closed'};
+      if (entry.number===2 && entry.body.includes('('+FICHA+')') && entry.body.includes('avalon-revisar'))
+        change.title='Aviso de comprobación descartado · Sin enlace de inscripción verificado';
+      await github(entry.url,'PATCH',change);
+    }
+    if (status==='espera') return;
   }
   if (last && (status==='prueba' || last.state==='open' && last.body.includes('('+url+')'))) return;
   if (last && status!=='parcial' && last.body.includes('('+url+')') &&
